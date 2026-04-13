@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Google Sheet Report Generator</title>
+  <style>
+    body{font-family:Arial,Helvetica,sans-serif;max-width:900px;margin:40px auto;padding:0 16px}
+    textarea{width:100%;height:120px;font-family:monospace}
+    label{font-weight:600}
+    button{padding:8px 12px;margin-top:8px}
+    .out{margin-top:16px}
+  </style>
+</head>
+<body>
+  <h1>Google Sheet Report Generator</h1>
+  <p>Provide report title, headers (JSON array), and rows (JSON array of arrays). The server will create a new Google Sheet using your service account.</p>
+  <label>Title</label>
+  <input id="title" placeholder="Report title" style="width:100%" />
+
+  <label>Headers (JSON array)</label>
+  <textarea id="headers">["Address","Owner","EstimatedValue"]</textarea>
+
+  <label>Rows (JSON array of arrays)</label>
+  <textarea id="rows">[["1313 Stone Mill Way","TUCKER EQUITIES LLC",17739350]]</textarea>
+
+  <button id="gen">Generate Google Sheet</button>
+
+  <div class="out" id="out"></div>
+
+<script>
+document.getElementById('gen').addEventListener('click', async () => {
+  const title = document.getElementById('title').value || 'Report';
+  let headers, rows;
+  try {
+    headers = JSON.parse(document.getElementById('headers').value);
+    rows = JSON.parse(document.getElementById('rows').value);
+  } catch (e) {
+    document.getElementById('out').innerText = 'Invalid JSON in headers or rows';
+    return;
+  }
+  document.getElementById('out').innerText = 'Generating...';
+  try {
+    const resp = await fetch('/generate', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ title, headers, rows })
+    });
+    const j = await resp.json();
+    if (j.success) {
+      let html = `Created: <a href="${j.url}" target="_blank">Open Spreadsheet</a>`;
+      if (j.jsonUrl) html += `<br/>JSON export: <a href="${j.jsonUrl}" target="_blank">Download JSON</a>`;
+      if (j.xlsxUrl) html += `<br/>XLSX export: <a href="${j.xlsxUrl}" target="_blank">Download XLSX</a>`;
+      document.getElementById('out').innerHTML = html;
+    } else {
+      document.getElementById('out').innerText = 'Error: ' + (j.error || 'unknown');
+    }
+  } catch (err) {
+    document.getElementById('out').innerText = 'Request failed: ' + err.message;
+  }
+});
+</script>
+</body>
+</html>
