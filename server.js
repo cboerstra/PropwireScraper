@@ -29,9 +29,13 @@ const PROXY_URL = process.env.PROXY_URL;
 const EXPORTS_DIR = process.env.EXPORTS_DIR || path.join(__dirname, 'exports');
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD;
 
-if (!PROXY_URL) {
-  console.error('Error: PROXY_URL must be set in environment. Exiting.');
-  process.exit(1);
+if (PROXY_URL) {
+  // Export proxy env vars so downstream libraries (googleapis, request libs) use the proxy
+  process.env.HTTP_PROXY = PROXY_URL;
+  process.env.HTTPS_PROXY = PROXY_URL;
+  console.log('Proxy enabled');
+} else {
+  console.log('No PROXY_URL set — running without proxy');
 }
 
 if (!ADMIN_PASSWORD) {
@@ -48,6 +52,9 @@ const auth = new google.auth.GoogleAuth({
   keyFile: KEY_FILE,
   scopes: ['https://www.googleapis.com/auth/spreadsheets']
 });
+
+// database
+const db = require('./db');
 
 async function createSpreadsheet(title, values) {
   const client = await auth.getClient();
@@ -98,7 +105,21 @@ app.post('/generate', requireAuth, async (req, res) => {
     const jsonUrl = `/exports/${path.basename(jsonPath)}`;
     const xlsxUrl = `/exports/${path.basename(xlsxPath)}`;
 
-    res.json({ success: true, url, jsonUrl, xlsxUrl });
+    // save report metadata + rows to DB
+    try {
+      const reportId = db.saveReport({
+        title,
+        spreadsheetUrl: url,
+        jsonPath: jsonPath,
+        xlsxPath: xlsxPath,
+        headers,
+        rows
+      });
+      res.json({ success: true, url, jsonUrl, xlsxUrl, reportId });
+    } catch (e) {
+      console.error('DB save failed', e);
+      res.json({ success: true, url, jsonUrl, xlsxUrl });
+    }
   } catch (err) {
     console.error(err);
     res.status(500).json({ success: false, error: err.message });

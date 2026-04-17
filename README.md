@@ -66,3 +66,11 @@ Protected endpoints (require sign-in):
 - `/exports/*` — download generated exports
 
 To log out, visit `/logout`.
+
+## Using Hostinger MySQL
+If you prefer Hostinger's managed MySQL instead of the default SQLite file, set the following in your `.env`:
+
+- `DB_TYPE=mysql`
+- `DB_HOST`, `DB_PORT`, `DB_USER`, `DB_PASS`, `DB_NAME`
+
+When using MySQL the app will create the required tables automatically. Ensure the provided MySQL user has CREATE and INSERT privileges for the target database.
