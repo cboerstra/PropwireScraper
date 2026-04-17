@@ -158,4 +158,9 @@ app.get('/', requireAuth, (req, res) => {
 });
 
 const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+
+async function start() {
+  if (db.ready) await db.ready;
+  app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
+}
+start();

@@ -74,55 +74,85 @@ if (DB_TYPE === 'mysql') {
   module.exports = { saveReport, getReport, init, type: 'mysql' };
 
 } else {
-  // default: sqlite local file
-  const Database = require('better-sqlite3');
+  // default: sqlite local file (pure JS — no native compilation needed)
+  const initSqlJs = require('sql.js');
   const DB_FILE = process.env.DB_FILE || path.join(__dirname, 'data', 'reports.db');
   // ensure directory exists
   try { fs.mkdirSync(path.dirname(DB_FILE), { recursive: true }); } catch (e) {}
-  const db = new Database(DB_FILE);
 
-  // initialize tables
-  db.prepare(`CREATE TABLE IF NOT EXISTS reports (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    title TEXT,
-    spreadsheet_url TEXT,
-    json_path TEXT,
-    xlsx_path TEXT,
-    headers TEXT,
-    created_at INTEGER
-  )`).run();
+  let db;
+  function getDb() {
+    if (db) return db;
+    throw new Error('SQLite not initialized yet — call init() first');
+  }
 
-  db.prepare(`CREATE TABLE IF NOT EXISTS report_rows (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    report_id INTEGER,
-    row_json TEXT,
-    created_at INTEGER,
-    FOREIGN KEY(report_id) REFERENCES reports(id)
-  )`).run();
+  function persist() {
+    const data = getDb().export();
+    fs.writeFileSync(DB_FILE, Buffer.from(data));
+  }
+
+  async function init() {
+    const SQL = await initSqlJs();
+    if (fs.existsSync(DB_FILE)) {
+      const fileBuffer = fs.readFileSync(DB_FILE);
+      db = new SQL.Database(fileBuffer);
+    } else {
+      db = new SQL.Database();
+    }
+
+    db.run(`CREATE TABLE IF NOT EXISTS reports (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      title TEXT,
+      spreadsheet_url TEXT,
+      json_path TEXT,
+      xlsx_path TEXT,
+      headers TEXT,
+      created_at INTEGER
+    )`);
+
+    db.run(`CREATE TABLE IF NOT EXISTS report_rows (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      report_id INTEGER,
+      row_json TEXT,
+      created_at INTEGER,
+      FOREIGN KEY(report_id) REFERENCES reports(id)
+    )`);
+    persist();
+  }
+
+  // Auto-init on load
+  const ready = init();
 
   function saveReport({ title, spreadsheetUrl, jsonPath, xlsxPath, headers = [], rows = [] }) {
     const now = Date.now();
-    const insert = db.prepare(`INSERT INTO reports (title, spreadsheet_url, json_path, xlsx_path, headers, created_at) VALUES (?, ?, ?, ?, ?, ?)`);
-    const info = insert.run(title, spreadsheetUrl, jsonPath, xlsxPath, JSON.stringify(headers || []), now);
-    const reportId = info.lastInsertRowid;
+    const d = getDb();
+    d.run(`INSERT INTO reports (title, spreadsheet_url, json_path, xlsx_path, headers, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+      [title, spreadsheetUrl, jsonPath, xlsxPath, JSON.stringify(headers || []), now]);
+    const reportId = d.exec('SELECT last_insert_rowid() AS id')[0].values[0][0];
 
-    const insertRow = db.prepare(`INSERT INTO report_rows (report_id, row_json, created_at) VALUES (?, ?, ?)`);
-    const insertMany = db.transaction((rows) => {
+    if (rows && rows.length) {
       for (const r of rows) {
-        insertRow.run(reportId, JSON.stringify(r), now);
+        d.run(`INSERT INTO report_rows (report_id, row_json, created_at) VALUES (?, ?, ?)`,
+          [reportId, JSON.stringify(r), now]);
       }
-    });
-    if (rows && rows.length) insertMany(rows);
+    }
+    persist();
     return reportId;
   }
 
   function getReport(id) {
-    const report = db.prepare('SELECT * FROM reports WHERE id = ?').get(id);
-    if (!report) return null;
+    const d = getDb();
+    const results = d.exec('SELECT * FROM reports WHERE id = ? LIMIT 1', [id]);
+    if (!results.length || !results[0].values.length) return null;
+    const cols = results[0].columns;
+    const vals = results[0].values[0];
+    const report = {};
+    cols.forEach((c, i) => report[c] = vals[i]);
     report.headers = JSON.parse(report.headers || '[]');
-    report.rows = db.prepare('SELECT row_json FROM report_rows WHERE report_id = ? ORDER BY id').all(id).map(r => JSON.parse(r.row_json));
+    const rowResults = d.exec('SELECT row_json FROM report_rows WHERE report_id = ? ORDER BY id', [id]);
+    report.rows = rowResults.length ? rowResults[0].values.map(r => JSON.parse(r[0])) : [];
     return report;
   }
 
-  module.exports = { saveReport, getReport, dbFile: DB_FILE, type: 'sqlite' };
+  module.exports = { saveReport, getReport, init, ready, dbFile: DB_FILE, type: 'sqlite' };
 }
